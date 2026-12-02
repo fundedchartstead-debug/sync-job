@@ -1,0 +1,45 @@
+name: reader
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: how long to run
+        default: '19800'
+# one job at a time; a scheduled start waits for the running job, so there is no gap and no overlap
+concurrency:
+  group: reader
+  cancel-in-progress: false
+permissions:
+  contents: read
+  actions: write
+jobs:
+  read:
+    runs-on: windows-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: unpack
+        shell: bash
+        env:
+          BUNDLE_KEY: ${{ secrets.BUNDLE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir work
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass env:BUNDLE_KEY -in bundle.enc | tar -xz -C work
+          gh release download v1 -R "$GITHUB_REPOSITORY" -p terminal.enc
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass env:BUNDLE_KEY -in terminal.enc -out work/terminal64.exe
+      # GitHub switches a schedule off after 60 days without repository activity; re-enabling resets that clock
+      - name: keep schedule on
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow enable reader.yml -R "$GITHUB_REPOSITORY" || true
+      - name: setup
+        run: python work/hosted_setup.py
+      - name: read
+        env:
+          FEED_KEY: ${{ secrets.FEED_KEY }}
+          FEED_RUN_SECONDS: ${{ inputs.seconds || '19800' }}
+        run: python work/feed.py --watch
